@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-6 -6 156 156" width="288" height="288" fill="#142447">
+<title>Yoroz Pup · thinking</title>
+<style>
+#pup{transform-origin:72px 85px;animation:nod 3.6s ease-in-out infinite}
+#ear{transform-origin:47px 39px;animation:flop 3.6s ease-in-out infinite}
+#eyes{transform-origin:82px 74px;animation:look 3.6s ease-in-out infinite}
+@keyframes nod{0%,100%{transform:rotate(-9deg)}25%{transform:translateY(-4px) rotate(5deg)}42%{transform:translateY(1px) rotate(5deg)}68%{transform:translateY(-3px) rotate(-14deg)}83%{transform:rotate(-14deg)}}
+@keyframes flop{0%,45%,100%{transform:rotate(0)}21%{transform:rotate(14deg)}33%{transform:rotate(-5deg)}65%{transform:rotate(-12deg)}74%{transform:rotate(6deg)}}
+@keyframes look{0%,100%{transform:none}12%,36%{transform:translate(5px,-5px)}38%{transform:translate(5px,-5px) scaleY(.09)}40%{transform:translate(5px,-5px)}55%,80%{transform:translate(-6px,-3px)}86%{transform:scaleY(.09)}89%{transform:none}}
+.dot{animation:pulse 1.2s ease-in-out infinite}
+@keyframes pulse{0%,60%,100%{transform:translateY(0);opacity:.32}30%{transform:translateY(-8px);opacity:1}}
+@media(prefers-reduced-motion:reduce){#pup,#eyes,#ear,.dot{animation:none!important}}</style>
+<g id="pup" transform="rotate(-9 72 85)">
+<path id="far-ear" d="M94 38Q120 23 131 69C136 90 121 99 108 84Z"/>
+<path id="head" d="M30 78C30 52 46 30 76 30S119 50 119 78C119 106 101 119 74 119S30 106 30 78Z"/>
+<path id="ear" fill="#ff963e" d="M51 32C36 27 22 39 11 63C-1 91 26 102 39 81L56 48Q63 35 51 32Z"/>
+<g fill="white"><g id="eyes"><path id="left-eye" d="M65 65a5 5 0 0 0-5 5v7a5 5 0 0 0 10 0v-7a5 5 0 0 0-5-5Z"/><path id="right-eye" d="M99 65a5 5 0 0 0-5 5v7a5 5 0 0 0 10 0v-7a5 5 0 0 0-5-5Z"/></g><path id="nose" d="M75 90Q82 87 89 90C93 93 86 99 82 99S71 93 75 90Z"/></g></g>
+<g id="signal" fill="#ff963e"><circle class="dot" cx="103" cy="22" r="4.7" style="animation-delay:-1.2s"/><circle class="dot" cx="118" cy="22" r="4.7" style="animation-delay:-1.04s"/><circle class="dot" cx="133" cy="22" r="4.7" style="animation-delay:-0.8799999999999999s"/></g></svg>

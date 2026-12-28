@@ -1,0 +1,7 @@
+-keepattributes *Annotation*, InnerClasses
+-dontnote kotlinx.serialization.AnnotationsKt
+-keepclassmembers class kotlinx.serialization.json.** { *** Companion; }
+-keepclasseswithmembers class kotlinx.serialization.json.** { kotlinx.serialization.KSerializer serializer(...); }
+-keep,includedescriptorclasses class com.yoroz.agent.**$$serializer { *; }
+-keepclassmembers class com.yoroz.agent.** { *** Companion; }
+-keepclasseswithmembers class com.yoroz.agent.** { kotlinx.serialization.KSerializer serializer(...); }

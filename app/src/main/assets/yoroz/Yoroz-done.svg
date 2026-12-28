@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-6 -6 156 156" width="288" height="288" fill="#142447">
+<title>Yoroz Pup · done</title>
+<style>
+#pup{transform-origin:72px 90px;animation:jump .68s ease-out both}
+@keyframes jump{0%{transform:rotate(-9deg)}20%{transform:translateY(5px) scale(1.04,.92)}52%{transform:translateY(-15px) rotate(7deg)}78%{transform:translateY(2px)}100%{transform:rotate(-5deg)}}
+@media(prefers-reduced-motion:reduce){#pup,#eyes,#ear,.dot{animation:none!important}}</style>
+<g id="pup" transform="rotate(-9 72 85)">
+<path id="far-ear" d="M94 38Q120 23 131 69C136 90 121 99 108 84Z"/>
+<path id="head" d="M30 78C30 52 46 30 76 30S119 50 119 78C119 106 101 119 74 119S30 106 30 78Z"/>
+<path id="ear" fill="#ff963e" d="M51 32C36 27 22 39 11 63C-1 91 26 102 39 81L56 48Q63 35 51 32Z"/>
+<g fill="white"><g id="eyes"><path d="M58 76q7-14 14 0M92 76q7-14 14 0" fill="none" stroke="white" stroke-width="6" stroke-linecap="round"/></g><path id="nose" d="M75 90Q82 87 89 90C93 93 86 99 82 99S71 93 75 90Z"/></g></g>
+<g id="signal" fill="#ff963e"><path d="M120 4Q122 20 136 21Q122 23 120 38Q118 23 104 21Q118 20 120 4"/></g></svg>

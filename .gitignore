@@ -1,0 +1,17 @@
+*.iml
+.gradle/
+.kotlin/
+local.properties
+.idea/
+.DS_Store
+/build
+/app/build
+/captures
+.cxx/
+*.jks
+*.keystore
+
+# Keep exported latest APKs in APK/
+!APK/
+!APK/*.apk
+!APK/SHA256SUMS.txt
