@@ -320,6 +320,8 @@ fun YorozAppShell(
                                         onCheckGatewayHealth = viewModel::checkGatewayHealth,
                                         onUpdateHarness = viewModel::updateHarness,
                                         onSaveCustomProvider = viewModel::saveCustomProvider,
+                                        loadModels = viewModel::loadModels,
+                                        changeModel = viewModel::changeModel,
                                         onTestProvider = viewModel::testProviderConnection,
                                         onSetDynamicColor = viewModel::setDynamicColor,
                                         onSetThemeMode = viewModel::setThemeMode,

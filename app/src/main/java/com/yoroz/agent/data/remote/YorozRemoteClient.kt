@@ -56,6 +56,46 @@ class YorozRemoteClient(
         }
     }
 
+    internal fun openAiEndpoint(raw: String, path: String): String {
+        val base = checkedBase(raw).removeSuffix("/chat/completions")
+            .removeSuffix("/responses").removeSuffix("/models")
+        return base + path
+    }
+
+    internal fun modelIds(raw: String): List<String> {
+        val root = json.parseToJsonElement(raw).jsonObject
+        val list = (root["data"] ?: root["models"]) as? JsonArray ?: error("モデル一覧の形式を確認してください")
+        return list.mapNotNull { row ->
+            val id = if (row is JsonObject) row["id"] ?: row["name"] else row
+            (id as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+        }.distinct().sorted()
+    }
+
+    suspend fun listModels(provider: CustomApiProvider, key: String?): List<String> {
+        val url = openAiEndpoint(provider.baseUrl, "/models")
+        val response = client.get(url) {
+            if (provider.authMode == AuthMode.API_KEY) {
+                check(!key.isNullOrBlank()) { "API キーを確認してください" }
+                val bearer = provider.authHeaderKey.equals("Authorization", true) && !key.startsWith("Bearer ", true)
+                header(provider.authHeaderKey, if (bearer) "Bearer $key" else key)
+            }
+        }
+        check(response.status.isSuccess()) {
+            "GET ${java.net.URI(url).path}  HTTP ${response.status.value}。一覧を取得できません。手入力も可能です。"
+        }
+        return modelIds(response.bodyAsText())
+    }
+
+    internal fun notFound(url: String, body: String): String {
+        val path = java.net.URI(url).path
+        val hint = when {
+            Regex("model.{0,100}(not.found|not exist|unknown|not loaded|invalid)|unknown model|モデルが見つか", RegexOption.IGNORE_CASE)
+                .containsMatchIn(body.take(3000)) -> "モデルが見つかりません。設定の「モデルを変更」でサーバーの ID を選択してください。"
+            else -> "設定の「モデルを変更」で API 形式とモデル ID を確認してください。サーバーのルート設定も確認してください。"
+        }
+        return "HTTP 404 · POST $path\n$hint"
+    }
+
     suspend fun chatCompletion(
         provider: CustomApiProvider,
         apiKey: String?,
@@ -69,7 +109,7 @@ class YorozRemoteClient(
             ApiProtocol.OPENAI_COMPAT, ApiProtocol.RESPONSES -> {
                 val responses = provider.protocol == ApiProtocol.RESPONSES
                 val path = if (responses) "/responses" else "/chat/completions"
-                val url = if (base.endsWith(path)) base else base + path
+                val url = openAiEndpoint(base, path)
                 val payload = buildJsonObject {
                     put("model", provider.modelId)
                     if (responses) put("store", false)
@@ -102,6 +142,7 @@ class YorozRemoteClient(
                 }
                 val body = response.bodyAsText()
                 if (!response.status.isSuccess()) {
+                    if (response.status.value == 404) error(notFound(url, body))
                     error("HTTP ${response.status.value}")
                 }
                 if (responses) parseResponses(body) else parseOpenAiResponse(body)
@@ -136,6 +177,7 @@ class YorozRemoteClient(
                 }
                 val body = response.bodyAsText()
                 if (!response.status.isSuccess()) {
+                    if (response.status.value == 404) error(notFound(url, body))
                     error("HTTP ${response.status.value}")
                 }
                 parseAnthropicResponse(body)
@@ -173,6 +215,7 @@ class YorozRemoteClient(
                 }
                 val body = response.bodyAsText()
                 if (!response.status.isSuccess()) {
+                    if (response.status.value == 404) error(notFound(url, body))
                     error("HTTP ${response.status.value}")
                 }
                 parseGeminiResponse(body)

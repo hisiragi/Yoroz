@@ -59,4 +59,22 @@ class YorozRemoteClientParserTest {
     fun rejectsUnknownResponse() {
         client.parseOpenAiResponse("""{"error":"invalid model"}""")
     }
+
+    @Test fun endpointKeepsPortAndPrefix() {
+        val base = "https://server.example:10000/v1"
+        assertEquals("$base/chat/completions", client.openAiEndpoint("$base/", "/chat/completions"))
+        assertEquals("$base/models", client.openAiEndpoint("$base/chat/completions", "/models"))
+        assertEquals("$base/responses", client.openAiEndpoint("$base/models", "/responses"))
+    }
+
+    @Test fun preservesExactModelIds() {
+        assertEquals(listOf("org/Flash:Q4", "test"), client.modelIds(
+            """{"data":[{"id":"test"},{"id":"org/Flash:Q4"},{"id":"test"}]}"""))
+    }
+
+    @Test fun modelErrorIsActionableWithoutEchoingBody() {
+        val hint = client.notFound("https://server.example:10000/v1/chat/completions",
+            """{"error":{"code":"model_not_found","message":"private"}}""")
+        check("モデルが見つかりません" in hint && "private" !in hint && "/v1/chat/completions" in hint)
+    }
 }

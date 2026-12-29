@@ -88,6 +88,8 @@ fun SettingsConsoleScreen(
         supportsTools: Boolean,
         rawApiKey: String
     ) -> Unit,
+    loadModels: suspend (CustomApiProvider) -> List<String>,
+    changeModel: (CustomApiProvider, String, ApiProtocol) -> Unit,
     onTestProvider: (CustomApiProvider) -> Unit,
     onSetDynamicColor: (Boolean) -> Unit,
     onSetThemeMode: (ThemeMode) -> Unit,
@@ -95,6 +97,7 @@ fun SettingsConsoleScreen(
     onSetBiometricRequired: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var editing by remember { mutableStateOf<CustomApiProvider?>(null) }
     var showAddGatewayDialog by remember { mutableStateOf(false) }
     var showAddProviderDialog by remember { mutableStateOf(false) }
 
@@ -173,12 +176,7 @@ fun SettingsConsoleScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = "テストで短い入力を送信します",
-                                modifier = Modifier.weight(1f),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            TextButton(onClick = { editing = provider }) { Text("モデルを変更") }
                             FilledTonalButton(
                                 enabled = !uiState.isTestingConnection,
                                 onClick = { onTestProvider(provider) },
@@ -414,6 +412,13 @@ fun SettingsConsoleScreen(
                 onSaveGateway(name, url, transport, owner, token)
             }
         )
+    }
+
+    editing?.let { provider ->
+        ModelPicker(provider, loadModels, onDismiss = { editing = null }) { id, protocol ->
+            changeModel(provider, id, protocol)
+            editing = null
+        }
     }
 
     if (showAddProviderDialog) {
@@ -666,5 +671,63 @@ private fun AddCustomProviderDialog(
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("キャンセル") }
         }
+    )
+}
+
+@Composable
+private fun ModelPicker(
+    provider: CustomApiProvider,
+    loadModels: suspend (CustomApiProvider) -> List<String>,
+    onDismiss: () -> Unit,
+    onSave: (String, ApiProtocol) -> Unit
+) {
+    var model by remember { mutableStateOf(provider.modelId) }
+    var protocol by remember { mutableStateOf(provider.protocol) }
+    var ids by remember { mutableStateOf(emptyList<String>()) }
+    var status by remember { mutableStateOf("") }
+    val compatible = protocol == ApiProtocol.OPENAI_COMPAT || protocol == ApiProtocol.RESPONSES
+    androidx.compose.runtime.LaunchedEffect(compatible) {
+        if (compatible) {
+            status = "モデル一覧を取得中…"
+            try {
+                ids = loadModels(provider)
+                status = if (ids.isEmpty()) "一覧は空です。ID を入力してください。" else "サーバーのモデル（${ids.size} 件）"
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                status = if (e is IllegalStateException) e.message.orEmpty() else "一覧を取得できません。ID を手入力してください。"
+            }
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("モデルを変更") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(provider.baseUrl, style = MaterialTheme.typography.bodySmall)
+                Text("この設定を使う全ボットに反映されます。", style = MaterialTheme.typography.bodySmall)
+                ApiProtocol.entries.forEach { option ->
+                    val path = when (option) {
+                        ApiProtocol.OPENAI_COMPAT -> "OpenAI  /chat/completions"
+                        ApiProtocol.RESPONSES -> "Responses  /responses"
+                        ApiProtocol.ANTHROPIC_COMPAT -> "Anthropic  /messages"
+                        ApiProtocol.GEMINI_COMPAT -> "Gemini  :generateContent"
+                    }
+                    FilterChip(selected = protocol == option, onClick = { protocol = option }, label = { Text(path) })
+                }
+                OutlinedTextField(value = model, onValueChange = { model = it }, singleLine = true,
+                    label = { Text("モデル ID") }, modifier = Modifier.fillMaxWidth())
+                if (compatible) {
+                    Text(status, style = MaterialTheme.typography.bodySmall)
+                    ids.forEach { id ->
+                        FilterChip(selected = model == id, onClick = { model = id }, label = { Text(id) })
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(enabled = model.isNotBlank(), onClick = { onSave(model, protocol) }) { Text("保存") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("キャンセル") } }
     )
 }

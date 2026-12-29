@@ -444,6 +444,25 @@ class YorozMainViewModel(
         }
     }
 
+    suspend fun loadModels(provider: CustomApiProvider): List<String> {
+        val key = container.secretVault.getSecret(provider.encryptedCredentialRef)
+        return container.remoteClient.listModels(provider, key)
+    }
+
+    fun changeModel(provider: CustomApiProvider, model: String, protocol: ApiProtocol) {
+        viewModelScope.launch {
+            val updated = provider.copy(modelId = model.trim(), protocol = protocol)
+            repo.upsertCustomProvider(updated, null)
+            for (entry in uiState.value.bots) {
+                val bot = repo.getBot(entry.id) ?: continue
+                if (bot.modelConfig.providerId == provider.providerId) {
+                    repo.upsertBot(bot.copy(modelConfig = bot.modelConfig.copy(modelId = updated.modelId)))
+                }
+            }
+            _events.tryEmit(YorozUiEvent.ShowSnackbar("モデルを ${updated.modelId} に変更しました"))
+        }
+    }
+
     fun testProviderConnection(provider: CustomApiProvider) {
         viewModelScope.launch {
             testingConnectionFlow.value = true
