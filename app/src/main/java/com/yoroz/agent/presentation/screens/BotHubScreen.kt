@@ -41,6 +41,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.ToggleFloatingActionButton
 import androidx.compose.material3.Button
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -75,6 +78,7 @@ fun BotHubScreen(
     uiState: YorozUiState,
     onSelectBot: (String) -> Unit,
     onOpenApproval: () -> Unit,
+    onSettings: () -> Unit,
     onNavigateToSkills: () -> Unit,
     onCreateBot: (
         name: String,
@@ -112,23 +116,30 @@ fun BotHubScreen(
                             height = 30.dp,
                             tint = MaterialTheme.colorScheme.onBackground
                         )
-                        Surface(
-                            color = MaterialTheme.colorScheme.secondaryContainer,
-                            shape = RoundedCornerShape(999.dp)
-                        ) {
-                            Text(
-                                text = "並列稼働 $runningWorkerCount/3",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                            )
+                        TextButton(onClick = onSettings) { Text("接続設定") }
+                    }
+                    if (uiState.bots.isNotEmpty()) {
+                        Text("ボット", style = MaterialTheme.typography.headlineLarge)
+                        Text("${uiState.bots.size} 件　・　実行中 $runningWorkerCount / 3",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+            if (uiState.bots.isEmpty()) {
+                item {
+                    val needsModel = uiState.customProviders.isEmpty()
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 42.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        YorozPupAvatar(state = BotStatus.IDLE.toPupState(), size = 92.dp, reducedMotion = reducedMotion)
+                        Text(if (needsModel) "モデルを接続" else "最初のボットを作成",
+                            style = MaterialTheme.typography.headlineMedium)
+                        Text(if (needsModel) "設定で API の URL、モデル名、必要に応じてキーを登録してください。"
+                             else "モデルと役割を選ぶと、専用のチャットが開きます。",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Button(onClick = { if (needsModel) onSettings() else showCreateBotDialog = true }) {
+                            Text(if (needsModel) "API を設定する" else "ボットを作成")
                         }
                     }
-                    Text(
-                        text = "自律型AIエージェントをスマホから安全に指揮",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                 }
             }
 
@@ -176,21 +187,10 @@ fun BotHubScreen(
                 }
             }
 
-            item(key = "section_label") {
-                Text(
-                    text = "ボット一覧 (${uiState.bots.size})",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onBackground,
-                    modifier = Modifier.padding(top = 4.dp)
-                )
-            }
-
             items(uiState.bots, key = { it.id }) { bot ->
-                val harness = uiState.harnesses.firstOrNull { it.botId == bot.id }
                 val isSelected = bot.id == uiState.selectedBotId
                 BotHubCard(
                     bot = bot,
-                    harnessLabel = harness?.harnessType?.name ?: "BUILTIN",
                     isSelected = isSelected,
                     reducedMotion = reducedMotion,
                     onClick = { onSelectBot(bot.id) }
@@ -219,7 +219,7 @@ fun BotHubScreen(
             FloatingActionButtonMenuItem(
                 onClick = {
                     fabExpanded = false
-                    showCreateBotDialog = true
+                    if (uiState.customProviders.isEmpty()) onSettings() else showCreateBotDialog = true
                 },
                 icon = { Icon(Icons.Outlined.SmartToy, contentDescription = null) },
                 text = { Text("新規ボット作成") }
@@ -227,7 +227,7 @@ fun BotHubScreen(
             FloatingActionButtonMenuItem(
                 onClick = {
                     fabExpanded = false
-                    showQuickTaskDialog = true
+                    if (uiState.customProviders.isEmpty()) onSettings() else if (uiState.bots.isEmpty()) showCreateBotDialog = true else showQuickTaskDialog = true
                 },
                 icon = { Icon(Icons.Outlined.Bolt, contentDescription = null) },
                 text = { Text("クイックタスク指示") }
@@ -271,94 +271,34 @@ fun BotHubScreen(
 @Composable
 private fun BotHubCard(
     bot: BotAgent,
-    harnessLabel: String,
     isSelected: Boolean,
     reducedMotion: Boolean,
     onClick: () -> Unit
 ) {
-    val containerColor = if (isSelected) {
-        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-    } else {
-        MaterialTheme.colorScheme.surfaceContainerLow
-    }
-
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick),
-        color = containerColor,
-        shape = RoundedCornerShape(22.dp),
-        tonalElevation = if (isSelected) 3.dp else 1.dp
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.size(54.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        YorozPupAvatar(
-                            state = bot.status.toPupState(),
-                            size = 44.dp,
-                            reducedMotion = reducedMotion
-                        )
-                    }
-                }
-                Spacer(Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = bot.name,
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = bot.roleSubtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                BotStatusPill(status = bot.status)
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+        .background(if (isSelected) MaterialTheme.colorScheme.surfaceContainer else MaterialTheme.colorScheme.surface)
+        .clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        YorozPupAvatar(state = bot.status.toPupState(), size = 44.dp, reducedMotion = reducedMotion)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(bot.name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                BotStatusPill(bot.status)
             }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                val envIcon = if (bot.executionMode == ExecutionMode.GATEWAY) {
-                    Icons.Outlined.Dns
-                } else {
-                    Icons.Outlined.CloudQueue
-                }
-                val envLabel = if (bot.executionMode == ExecutionMode.GATEWAY) {
-                    "Self-Hosted Gateway"
-                } else {
-                    "Cloud Sandbox"
-                }
-                TagPill(icon = envIcon, text = envLabel)
-                TagPill(icon = Icons.Outlined.AutoAwesome, text = "${bot.modelConfig.modelId} • $harnessLabel")
-            }
-
-            if (bot.lastTaskSummary.isNotBlank()) {
-                Text(
-                    text = bot.lastTaskSummary,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+            Text(bot.lastTaskSummary.ifBlank { bot.roleSubtitle }, maxLines = 2,
+                overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+            Text("${bot.executionMode.label()}  ·  ${bot.modelConfig.modelId}",
+                color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
+}
+
+internal fun ExecutionMode.label() = when (this) {
+    ExecutionMode.DIRECT -> "API 直接接続"
+    ExecutionMode.GATEWAY -> "Gateway"
+    ExecutionMode.SANDBOX -> "Cloud Sandbox"
 }
 
 @Composable
@@ -400,37 +340,6 @@ fun BotStatusPill(status: BotStatus) {
 }
 
 @Composable
-private fun TagPill(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    text: String
-) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        shape = RoundedCornerShape(10.dp)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(14.dp)
-            )
-            Spacer(Modifier.width(4.dp))
-            Text(
-                text = text,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
-
-@Composable
 private fun CreateBotDialog(
     providers: List<CustomApiProvider>,
     gateways: List<GatewayEndpoint>,
@@ -440,15 +349,16 @@ private fun CreateBotDialog(
     var name by remember { mutableStateOf("") }
     var role by remember { mutableStateOf("") }
     var prompt by remember { mutableStateOf("") }
-    var mode by remember { mutableStateOf(ExecutionMode.SANDBOX) }
+    var mode by remember { mutableStateOf(ExecutionMode.DIRECT) }
     var selectedProvider by remember { mutableStateOf(providers.first()) }
-    var selectedHarness by remember { mutableStateOf(HarnessType.ANTIGRAVITY) }
+    var gatewayId by remember { mutableStateOf(gateways.firstOrNull()?.endpointId) }
+    var selectedHarness by remember { mutableStateOf(HarnessType.BUILTIN) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("新規ボットを作成") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
@@ -465,27 +375,36 @@ private fun CreateBotDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                Text("実行環境", style = MaterialTheme.typography.labelMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = mode == ExecutionMode.SANDBOX,
-                        onClick = { mode = ExecutionMode.SANDBOX },
-                        label = { Text("Cloud Sandbox") }
-                    )
-                    FilterChip(
-                        selected = mode == ExecutionMode.GATEWAY,
-                        onClick = { mode = ExecutionMode.GATEWAY },
-                        label = { Text("Self-Hosted Gateway") }
-                    )
+                Text("モデル")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    providers.forEach { provider ->
+                        FilterChip(selected = selectedProvider == provider, onClick = { selectedProvider = provider },
+                            label = { Text("${provider.displayName} · ${provider.modelId}") })
+                    }
                 }
-                Text("エージェントハーネス", style = MaterialTheme.typography.labelMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(HarnessType.BUILTIN, HarnessType.ANTIGRAVITY, HarnessType.CODEX, HarnessType.CLAUDE_CODE).forEach { h ->
-                        FilterChip(
-                            selected = selectedHarness == h,
-                            onClick = { selectedHarness = h },
-                            label = { Text(h.name.take(6)) }
-                        )
+                Text("このボットの直近の会話と長期メモも接続先へ送信します。",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("実行環境")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ExecutionMode.entries.forEach { target ->
+                        FilterChip(selected = mode == target, onClick = { mode = target },
+                            label = { Text(target.label()) })
+                    }
+                }
+                if (mode != ExecutionMode.DIRECT) {
+                    Text(if (gateways.isEmpty()) "設定から Gateway を登録してください" else "接続先（認証とモデルの設定はサーバー側）")
+                    gateways.forEach { gw ->
+                        FilterChip(selected = gatewayId == gw.endpointId, onClick = { gatewayId = gw.endpointId },
+                            label = { Text(gw.displayName) })
+                    }
+                    Text("同梱の Gateway では Gateway と BUILTIN を選択してください。ほかの構成には対応サーバーが必要です。",
+                        style = MaterialTheme.typography.bodySmall)
+                    Text("ランタイム")
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        HarnessType.entries.forEach { h ->
+                            FilterChip(selected = selectedHarness == h, onClick = { selectedHarness = h },
+                                label = { Text(h.name.replace('_', ' ')) })
+                        }
                     }
                 }
                 OutlinedTextField(
@@ -501,6 +420,7 @@ private fun CreateBotDialog(
         },
         confirmButton = {
             Button(
+                enabled = name.isNotBlank() && (mode == ExecutionMode.DIRECT || gatewayId != null),
                 onClick = {
                     onCreate(
                         name,
@@ -508,8 +428,8 @@ private fun CreateBotDialog(
                         prompt,
                         mode,
                         selectedProvider,
-                        selectedHarness,
-                        gateways.firstOrNull()?.endpointId
+                        if (mode == ExecutionMode.DIRECT) HarnessType.BUILTIN else selectedHarness,
+                        if (mode == ExecutionMode.DIRECT) null else gatewayId
                     )
                 }
             ) {
@@ -536,10 +456,10 @@ private fun QuickTaskDialog(
         onDismissRequest = onDismiss,
         title = { Text("クイックタスク指示") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("送信先ボット", style = MaterialTheme.typography.labelMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    bots.take(3).forEach { bot ->
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    bots.forEach { bot ->
                         FilterChip(
                             selected = bot.id == selectedBotId,
                             onClick = { selectedBotId = bot.id },

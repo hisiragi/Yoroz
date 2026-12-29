@@ -75,7 +75,7 @@ fun HitlApprovalSheet(
     var splitMenuExpanded by remember { mutableStateOf(false) }
 
     fun confirmWithOptionalBiometric(decision: ApprovalDecision) {
-        if (request.riskLevel == RiskLevel.HIGH && requireBiometricForHighRisk && decision != ApprovalDecision.DENIED) {
+        if (request.riskLevel == RiskLevel.HIGH && decision != ApprovalDecision.DENIED) {
             BiometricGuard.requestHighRiskConfirmation(
                 context = context,
                 title = "Yoroz 高リスク操作の承認",
@@ -185,7 +185,7 @@ fun HitlApprovalSheet(
                     }
                 }
 
-                if (request.riskLevel == RiskLevel.HIGH && requireBiometricForHighRisk) {
+                if (request.riskLevel == RiskLevel.HIGH) {
                     Surface(
                         color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.6f),
                         shape = RoundedCornerShape(14.dp),
@@ -229,7 +229,12 @@ fun HitlApprovalSheet(
                         Text("拒否")
                     }
 
-                    Box(modifier = Modifier.weight(1.4f)) {
+                    if (request.riskLevel == RiskLevel.HIGH) {
+                        androidx.compose.material3.Button(
+                            onClick = { confirmWithOptionalBiometric(ApprovalDecision.APPROVED_ONCE) },
+                            modifier = Modifier.weight(1.4f)
+                        ) { Text("今回のみ許可") }
+                    } else Box(modifier = Modifier.weight(1.4f)) {
                         SplitButtonLayout(
                             leadingButton = {
                                 SplitButtonDefaults.LeadingButton(

@@ -399,6 +399,12 @@ fun ArtifactPreviewDialog(
                     factory = { ctx ->
                         WebView(ctx).apply {
                             settings.javaScriptEnabled = false // Safe sandboxed HTML preview
+                            settings.blockNetworkLoads = true
+                            settings.allowFileAccess = false
+                            settings.allowContentAccess = false
+                            webViewClient = object : android.webkit.WebViewClient() {
+                                override fun shouldOverrideUrlLoading(view: WebView, request: android.webkit.WebResourceRequest) = true
+                            }
                             loadDataWithBaseURL(null, artifact.previewContent, "text/html", "UTF-8", null)
                         }
                     }

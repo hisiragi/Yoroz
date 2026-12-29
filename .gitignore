@@ -15,3 +15,7 @@ local.properties
 !APK/
 !APK/*.apk
 !APK/SHA256SUMS.txt
+
+/gateway/__pycache__/
+/exports/
+/gateway/exports/

@@ -83,8 +83,8 @@ class YorozMainViewModel(
 
     private val repo = container.repository
 
-    private val selectedBotIdFlow = MutableStateFlow<String?>("bot-yoroz-ops")
-    private val activeSessionIdFlow = MutableStateFlow<String?>("sess-ops-main")
+    private val selectedBotIdFlow = MutableStateFlow<String?>(null)
+    private val activeSessionIdFlow = MutableStateFlow<String?>(null)
     private val memoryQueryFlow = MutableStateFlow("")
     private val memoryScopeFlow = MutableStateFlow<MemoryScope?>(null)
     private val memoryBotFilterFlow = MutableStateFlow<String?>(null)
@@ -157,8 +157,8 @@ class YorozMainViewModel(
             bots = core.bots,
             selectedBotId = effectiveBotId,
             activeSessionId = filters.activeSessionId,
-            messages = ws?.messages.orEmpty(),
-            activeTaskRuns = ws?.activeRuns.orEmpty(),
+            messages = ws?.messages.orEmpty().filter { it.botId == effectiveBotId && it.sessionId == filters.activeSessionId },
+            activeTaskRuns = ws?.activeRuns.orEmpty().filter { it.botId == effectiveBotId },
             allTaskRuns = core.allRuns,
             pendingApprovals = core.approvals,
             triggers = core.triggers,
@@ -182,10 +182,11 @@ class YorozMainViewModel(
     )
 
     fun selectBot(botId: String) {
+        activeSessionIdFlow.value = null
         selectedBotIdFlow.value = botId
         viewModelScope.launch {
             val session = repo.ensureDefaultSession(botId)
-            activeSessionIdFlow.value = session.sessionId
+            if (selectedBotIdFlow.value == botId) activeSessionIdFlow.value = session.sessionId
         }
     }
 
@@ -195,19 +196,16 @@ class YorozMainViewModel(
     }
 
     fun sendPrompt(prompt: String, attachmentNames: List<String> = emptyList()) {
-        val state = uiState.value
-        val bot = state.selectedBot ?: return
+        val botId = uiState.value.selectedBotId ?: return
+        sendToBot(botId, prompt)
+    }
+
+    fun sendToBot(botId: String, prompt: String) {
         viewModelScope.launch {
-            val sessionId = state.activeSessionId ?: repo.ensureDefaultSession(bot.id).also {
-                activeSessionIdFlow.value = it.sessionId
-            }.sessionId
-            container.sendPromptUseCase(
-                botId = bot.id,
-                sessionId = sessionId,
-                prompt = prompt,
-                webSearchEnabled = bot.modelConfig.webSearchEnabled,
-                attachmentNames = attachmentNames
-            )
+            val bot = repo.getBot(botId) ?: return@launch
+            val session = repo.ensureDefaultSession(botId)
+            if (selectedBotIdFlow.value == botId) activeSessionIdFlow.value = session.sessionId
+            container.sendPromptUseCase(bot.id, session.sessionId, prompt, bot.modelConfig.webSearchEnabled)
         }
     }
 
@@ -257,14 +255,14 @@ class YorozMainViewModel(
                 roleSubtitle = roleSubtitle.trim().ifBlank { "自律タスク実行ボット" },
                 personaPrompt = personaPrompt.trim().ifBlank { "ユーザーの依頼を安全かつ自律的に遂行してください。" },
                 executionMode = executionMode,
-                gatewayEndpointId = if (executionMode == ExecutionMode.GATEWAY) gatewayEndpointId else null,
+                gatewayEndpointId = gatewayEndpointId,
                 modelConfig = ModelConfig(
                     providerId = provider.providerId,
                     providerLabel = provider.displayName,
                     modelId = provider.modelId,
-                    webSearchEnabled = true
+                    webSearchEnabled = false
                 ),
-                enabledSkillIds = listOf("skill-web", "skill-shell"),
+                enabledSkillIds = if (executionMode == ExecutionMode.GATEWAY) listOf("export-md") else emptyList(),
                 lastTaskSummary = "作成完了 — 指示を待機中"
             )
             repo.upsertBot(bot)
@@ -290,7 +288,7 @@ class YorozMainViewModel(
         val state = uiState.value
         val bot = state.selectedBot ?: return
         viewModelScope.launch {
-            val sessionId = state.activeSessionId ?: repo.ensureDefaultSession(bot.id).sessionId
+            val sessionId = repo.ensureDefaultSession(bot.id).sessionId
             val result = repo.spawnParallelSubAgent(bot.id, sessionId, taskTitle, instructions)
             result.onSuccess { run ->
                 _events.tryEmit(YorozUiEvent.ShowSnackbar("並列サブエージェント Slot ${run.workerSlot} を起動しました"))
@@ -302,10 +300,11 @@ class YorozMainViewModel(
 
     fun resolveApproval(approvalId: String, decision: ApprovalDecision) {
         viewModelScope.launch {
-            val resolved = container.resolveApprovalUseCase(approvalId, decision)
+            val resolved = runCatching { container.resolveApprovalUseCase(approvalId, decision) }.getOrNull()
+            if (resolved == null) _events.tryEmit(YorozUiEvent.ShowSnackbar("承認を更新できません。期限と接続を確認してください"))
             if (resolved != null) {
                 val msg = when (decision) {
-                    ApprovalDecision.APPROVED_ONCE -> "1回のみ許可して実行しました"
+                    ApprovalDecision.APPROVED_ONCE -> "今回の操作を許可しました"
                     ApprovalDecision.APPROVED_SESSION -> "セッション中の実行を許可しました"
                     ApprovalDecision.DENIED -> "操作を拒否しキャンセルしました"
                     ApprovalDecision.PENDING -> "保留中"
@@ -469,10 +468,10 @@ class YorozMainViewModel(
                 baseUrl = baseUrl.trim(),
                 transport = transport,
                 ownerSubject = ownerSubject.trim().ifBlank { "owner@yoroz.local" },
-                singleOwnerVerified = true,
-                mtlsEnabled = baseUrl.startsWith("https://"),
-                lastHealthyAt = System.currentTimeMillis(),
-                isOnline = true
+                singleOwnerVerified = false,
+                mtlsEnabled = false,
+                lastHealthyAt = null,
+                isOnline = false
             )
             repo.upsertGateway(endpoint, authToken.takeIf { it.isNotBlank() })
             _events.tryEmit(YorozUiEvent.ShowSnackbar("Gateway「${endpoint.displayName}」を登録しました"))

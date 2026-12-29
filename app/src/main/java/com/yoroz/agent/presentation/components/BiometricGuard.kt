@@ -26,8 +26,7 @@ object BiometricGuard {
 
         val canAuth = manager.canAuthenticate(authenticators)
         if (activity == null || canAuth != BiometricManager.BIOMETRIC_SUCCESS) {
-            // Device has no enrolled biometrics/PIN; allow confirmation after explicit user tap
-            onAuthorized()
+            onDenied("端末の認証を利用できないため許可できません")
             return
         }
 

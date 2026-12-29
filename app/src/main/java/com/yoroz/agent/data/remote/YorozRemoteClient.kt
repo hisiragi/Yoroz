@@ -4,6 +4,11 @@ import com.yoroz.agent.domain.model.ApiProtocol
 import com.yoroz.agent.domain.model.AuthMode
 import com.yoroz.agent.domain.model.CustomApiProvider
 import com.yoroz.agent.domain.model.GatewayEndpoint
+import com.yoroz.agent.domain.model.ApprovalDecision
+import com.yoroz.agent.domain.model.ToolApprovalRequest
+import io.ktor.client.request.preparePost
+import io.ktor.client.statement.bodyAsChannel
+import io.ktor.utils.io.readUTF8Line
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.HttpTimeout
@@ -39,6 +44,7 @@ class YorozRemoteClient(
     private val json: Json = Json { ignoreUnknownKeys = true; isLenient = true }
 ) {
     private val client = HttpClient(OkHttp) {
+        followRedirects = false
         install(ContentNegotiation) {
             json(json)
         }
@@ -54,19 +60,30 @@ class YorozRemoteClient(
         provider: CustomApiProvider,
         apiKey: String?,
         systemPrompt: String,
-        userPrompt: String
+        userPrompt: String,
+        history: List<Pair<String, String>> = emptyList()
     ): Result<String> = runCatching {
-        val base = provider.baseUrl.trimEnd('/')
+        val base = checkedBase(provider.baseUrl)
+        check(provider.authMode != AuthMode.API_KEY || !apiKey.isNullOrBlank()) { "API キーを確認してください" }
         when (provider.protocol) {
-            ApiProtocol.OPENAI_COMPAT -> {
-                val url = if (base.endsWith("/chat/completions")) base else "$base/chat/completions"
+            ApiProtocol.OPENAI_COMPAT, ApiProtocol.RESPONSES -> {
+                val responses = provider.protocol == ApiProtocol.RESPONSES
+                val path = if (responses) "/responses" else "/chat/completions"
+                val url = if (base.endsWith(path)) base else base + path
                 val payload = buildJsonObject {
                     put("model", provider.modelId)
-                    put("messages", buildJsonArray {
+                    if (responses) put("store", false)
+                    put(if (responses) "input" else "messages", buildJsonArray {
                         add(buildJsonObject {
                             put("role", "system")
                             put("content", systemPrompt)
                         })
+                        history.forEach { (role, text) ->
+                            add(buildJsonObject {
+                                put("role", role)
+                                put("content", text)
+                            })
+                        }
                         add(buildJsonObject {
                             put("role", "user")
                             put("content", userPrompt)
@@ -85,9 +102,9 @@ class YorozRemoteClient(
                 }
                 val body = response.bodyAsText()
                 if (!response.status.isSuccess()) {
-                    error("HTTP ${response.status.value}: ${body.take(200)}")
+                    error("HTTP ${response.status.value}")
                 }
-                parseOpenAiResponse(body)
+                if (responses) parseResponses(body) else parseOpenAiResponse(body)
             }
 
             ApiProtocol.ANTHROPIC_COMPAT -> {
@@ -97,6 +114,12 @@ class YorozRemoteClient(
                     put("max_tokens", 1024)
                     put("system", systemPrompt)
                     put("messages", buildJsonArray {
+                        history.forEach { (role, text) ->
+                            add(buildJsonObject {
+                                put("role", role)
+                                put("content", text)
+                            })
+                        }
                         add(buildJsonObject {
                             put("role", "user")
                             put("content", userPrompt)
@@ -113,7 +136,7 @@ class YorozRemoteClient(
                 }
                 val body = response.bodyAsText()
                 if (!response.status.isSuccess()) {
-                    error("HTTP ${response.status.value}: ${body.take(200)}")
+                    error("HTTP ${response.status.value}")
                 }
                 parseAnthropicResponse(body)
             }
@@ -127,6 +150,12 @@ class YorozRemoteClient(
                         })
                     })
                     put("contents", buildJsonArray {
+                        history.forEach { (role, text) ->
+                            add(buildJsonObject {
+                                put("role", if (role == "assistant") "model" else "user")
+                                put("parts", buildJsonArray { add(buildJsonObject { put("text", text) }) })
+                            })
+                        }
                         add(buildJsonObject {
                             put("role", "user")
                             put("parts", buildJsonArray {
@@ -144,7 +173,7 @@ class YorozRemoteClient(
                 }
                 val body = response.bodyAsText()
                 if (!response.status.isSuccess()) {
-                    error("HTTP ${response.status.value}: ${body.take(200)}")
+                    error("HTTP ${response.status.value}")
                 }
                 parseGeminiResponse(body)
             }
@@ -167,7 +196,7 @@ class YorozRemoteClient(
     }
 
     suspend fun checkGatewayHealth(endpoint: GatewayEndpoint, token: String?): Result<String> = runCatching {
-        val url = endpoint.baseUrl.trimEnd('/') + "/health"
+        val url = checkedBase(endpoint.baseUrl) + "/health"
         val started = System.currentTimeMillis()
         val response = client.get(url) {
             if (!token.isNullOrBlank()) {
@@ -181,30 +210,83 @@ class YorozRemoteClient(
         "Gateway 正常応答 (${elapsed}ms, HTTP ${response.status.value})"
     }
 
+    fun parseResponses(rawJson: String): String {
+        val output = json.parseToJsonElement(rawJson).jsonObject.getValue("output").jsonArray
+        return output.flatMap { (it.jsonObject["content"] as? JsonArray).orEmpty() }
+            .filter { it.jsonObject["type"]?.jsonPrimitive?.content == "output_text" }
+            .joinToString("\n") { it.jsonObject.getValue("text").jsonPrimitive.content }
+            .ifBlank { error("本文がありません") }
+    }
+
     fun parseOpenAiResponse(rawJson: String): String {
         val root = json.parseToJsonElement(rawJson).jsonObject
-        val choices = root["choices"]?.jsonArray ?: return rawJson
-        val first = choices.firstOrNull()?.jsonObject ?: return rawJson
+        val choices = root["choices"]?.jsonArray ?: error("応答形式を確認してください")
+        val first = choices.firstOrNull()?.jsonObject ?: error("応答形式を確認してください")
         return first["message"]?.jsonObject?.get("content")?.jsonPrimitive?.contentOrNull
             ?: first["text"]?.jsonPrimitive?.contentOrNull
-            ?: rawJson
+            ?: error("本文がありません")
     }
 
     fun parseAnthropicResponse(rawJson: String): String {
         val root = json.parseToJsonElement(rawJson).jsonObject
-        val content = root["content"] as? JsonArray ?: return rawJson
+        val content = root["content"] as? JsonArray ?: error("応答形式を確認してください")
         return content.mapNotNull { elem ->
             (elem as? JsonObject)?.get("text")?.let { (it as? JsonPrimitive)?.contentOrNull }
-        }.joinToString("\n").ifBlank { rawJson }
+        }.joinToString("\n").ifBlank { error("本文がありません") }
     }
 
     fun parseGeminiResponse(rawJson: String): String {
         val root = json.parseToJsonElement(rawJson).jsonObject
-        val candidates = root["candidates"]?.jsonArray ?: return rawJson
+        val candidates = root["candidates"]?.jsonArray ?: error("応答形式を確認してください")
         val parts = candidates.firstOrNull()?.jsonObject
             ?.get("content")?.jsonObject
-            ?.get("parts")?.jsonArray ?: return rawJson
+            ?.get("parts")?.jsonArray ?: error("応答形式を確認してください")
         return parts.mapNotNull { it.jsonObject["text"]?.jsonPrimitive?.contentOrNull }
-            .joinToString("\n").ifBlank { rawJson }
+            .joinToString("\n").ifBlank { error("本文がありません") }
+    }
+
+    private fun checkedBase(raw: String): String {
+        val uri = java.net.URI(raw.trim())
+        check(uri.scheme == "https" && uri.host != null && uri.userInfo == null &&
+            uri.query == null && uri.fragment == null) { "HTTPS の Base URL を指定してください" }
+        return uri.toString().trimEnd('/')
+    }
+
+    suspend fun stream(endpoint: GatewayEndpoint, token: String, payload: JsonObject,
+                       consume: suspend (JsonObject) -> Unit) {
+        client.preparePost(checkedBase(endpoint.baseUrl) + "/v1/runs") {
+            header("Authorization", "Bearer $token")
+            header("Accept", "text/event-stream")
+            contentType(ContentType.Application.Json)
+            setBody(payload.toString())
+        }.execute { response ->
+            check(response.status.isSuccess()) { "Gateway HTTP ${response.status.value}" }
+            val channel = response.bodyAsChannel()
+            while (true) {
+                val line = channel.readUTF8Line(2_000_000) ?: error("応答が途中で終了しました")
+                if (!line.startsWith("data:")) continue
+                val data = line.substring(5).trim()
+                if (data == "[DONE]") break
+                val event = json.parseToJsonElement(data).jsonObject
+                consume(event)
+                if (event["type"]?.jsonPrimitive?.content == "approval") break
+            }
+        }
+    }
+
+    suspend fun decide(endpoint: GatewayEndpoint, token: String, request: ToolApprovalRequest,
+                       decision: ApprovalDecision): String {
+        val response = client.post(checkedBase(endpoint.baseUrl) + "/v1/approvals") {
+            header("Authorization", "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(buildJsonObject {
+                put("approvalId", request.approvalId)
+                put("runId", request.runId)
+                put("botId", request.botId)
+                put("decision", decision.name)
+            }.toString())
+        }
+        check(response.status.isSuccess())
+        return json.parseToJsonElement(response.bodyAsText()).jsonObject.getValue("result").jsonPrimitive.content
     }
 }

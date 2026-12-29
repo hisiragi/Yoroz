@@ -42,7 +42,11 @@ import com.yoroz.agent.domain.repository.YorozRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import com.yoroz.agent.domain.model.TriggerType
+import com.yoroz.agent.domain.model.PermissionScope
+import com.yoroz.agent.domain.model.AuditStatus
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -62,49 +66,26 @@ class YorozRepositoryImpl(
 
     private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    private val agentEngine = AutonomousAgentEngine(
-        scope = repoScope,
-        remoteClient = remoteClient,
-        secretVault = secretVault,
-        onSaveMessage = { saveMessage(it) },
-        onUpdateBotStatus = { botId, status, summary -> updateBotStatus(botId, status, summary) },
-        onUpsertTaskRun = { upsertTaskRun(it) },
-        onCreateApproval = { createApprovalRequest(it) }
-    )
+    private val agentEngine = AutonomousAgentEngine(this, remoteClient, secretVault)
+    private val sessionLock = Mutex()
+    private val approvalLock = Mutex()
+    private val demoBots = YorozSeedData.bots.map { it.id }.toSet()
+    private val demoTriggers = YorozSeedData.triggers.map { it.triggerId }.toSet()
 
     init {
         repoScope.launch {
-            seedIfEmpty()
+            if (dao.getSkill("export-md") == null) {
+                upsertSkill(SkillManifest("export-md", "Markdown 保存", "Gateway",
+                    "依頼の先頭に /save と半角スペースを付けると、回答を確認してから Gateway に保存できます。",
+                    "1.0", "", false, listOf(PermissionScope.FILESYSTEM_WRITE),
+                    sandboxOnly = false, enabled = false, auditStatus = AuditStatus.UNVERIFIED))
+            }
+            demoTriggers.forEach { AutomationTriggerWorker.cancel(context, it) }
         }
-    }
-
-    private suspend fun seedIfEmpty() {
-        if (dao.countBots() > 0) return
-        YorozSeedData.gateways.forEach { upsertGateway(it) }
-        YorozSeedData.providers.forEach { upsertCustomProvider(it) }
-        YorozSeedData.bots.forEach { upsertBot(it) }
-        YorozSeedData.harnesses.forEach { upsertHarness(it) }
-        YorozSeedData.sessions.forEach { session ->
-            dao.upsertSession(
-                SessionEntity(
-                    sessionId = session.sessionId,
-                    botId = session.botId,
-                    payloadJson = json.encodeToString(session),
-                    updatedAt = session.updatedAt
-                )
-            )
-        }
-        YorozSeedData.messages.forEach { saveMessage(it) }
-        YorozSeedData.taskRuns.forEach { upsertTaskRun(it) }
-        YorozSeedData.approvals.forEach { createApprovalRequest(it) }
-        YorozSeedData.triggers.forEach { upsertTrigger(it) }
-        YorozSeedData.executionLogs.forEach { appendExecutionLog(it) }
-        YorozSeedData.skills.forEach { upsertSkill(it) }
-        YorozSeedData.memories.forEach { upsertMemory(it) }
     }
 
     override fun observeBots(): Flow<List<BotAgent>> =
-        dao.observeBots().map { list -> list.map { json.decodeFromString(it.payloadJson) } }
+        dao.observeBots().map { list -> list.filterNot { it.id in demoBots }.map { json.decodeFromString(it.payloadJson) } }
 
     override suspend fun getBot(botId: String): BotAgent? =
         dao.getBot(botId)?.let { json.decodeFromString(it.payloadJson) }
@@ -132,8 +113,8 @@ class YorozRepositoryImpl(
     override fun observeMessages(sessionId: String): Flow<List<MessageItem>> =
         dao.observeMessages(sessionId).map { list -> list.map { json.decodeFromString(it.payloadJson) } }
 
-    override suspend fun ensureDefaultSession(botId: String): ChatSession {
-        dao.getLatestSession(botId)?.let { return json.decodeFromString(it.payloadJson) }
+    override suspend fun ensureDefaultSession(botId: String): ChatSession = sessionLock.withLock {
+        dao.getLatestSession(botId)?.let { return@withLock json.decodeFromString(it.payloadJson) }
         val bot = getBot(botId)
         val created = ChatSession(
             sessionId = "sess-${UUID.randomUUID().toString().take(8)}",
@@ -148,7 +129,7 @@ class YorozRepositoryImpl(
                 updatedAt = created.updatedAt
             )
         )
-        return created
+        created
     }
 
     override suspend fun saveMessage(message: MessageItem) {
@@ -170,7 +151,7 @@ class YorozRepositoryImpl(
 
     override fun observeAllTaskRuns(): Flow<List<AgentTaskRun>> =
         dao.observeAllTaskRuns().map { list ->
-            list.map { json.decodeFromString<AgentTaskRun>(it.payloadJson) }
+            list.filterNot { it.botId in demoBots }.map { json.decodeFromString<AgentTaskRun>(it.payloadJson) }
         }
 
     override suspend fun upsertTaskRun(run: AgentTaskRun) {
@@ -179,7 +160,7 @@ class YorozRepositoryImpl(
 
     override fun observePendingApprovals(): Flow<List<ToolApprovalRequest>> =
         dao.observePendingApprovals().map { list ->
-            list.map { json.decodeFromString<ToolApprovalRequest>(it.payloadJson) }
+            list.filterNot { it.botId in demoBots }.map { json.decodeFromString<ToolApprovalRequest>(it.payloadJson) }
         }
 
     override suspend fun createApprovalRequest(request: ToolApprovalRequest) {
@@ -197,64 +178,36 @@ class YorozRepositoryImpl(
     override suspend fun resolveApproval(
         approvalId: String,
         decision: ApprovalDecision
-    ): ToolApprovalRequest? {
+    ): ToolApprovalRequest? = approvalLock.withLock {
         val existing = dao.getApproval(approvalId)?.let {
             json.decodeFromString<ToolApprovalRequest>(it.payloadJson)
-        } ?: return null
-        val updated = existing.copy(decision = decision)
-        dao.upsertApproval(
-            ApprovalEntity(
-                approvalId = updated.approvalId,
-                botId = updated.botId,
-                decision = updated.decision.name,
-                payloadJson = json.encodeToString(updated),
-                createdAt = updated.createdAt
-            )
-        )
+        } ?: return@withLock null
+        if (existing.decision != ApprovalDecision.PENDING || decision == ApprovalDecision.PENDING) return@withLock null
+        val expired = existing.expiresAt <= System.currentTimeMillis()
+        val result = if (expired) "承認期限が切れました。再度依頼してください。"
+            else agentEngine.decide(existing, decision)
+        val updated = existing.copy(decision = if (expired) ApprovalDecision.DENIED else decision)
+        createApprovalRequest(updated)
         val session = ensureDefaultSession(updated.botId)
-        val label = when (decision) {
-            ApprovalDecision.APPROVED_ONCE -> "1回のみ許可"
-            ApprovalDecision.APPROVED_SESSION -> "セッション中許可"
-            ApprovalDecision.DENIED -> "拒否"
-            ApprovalDecision.PENDING -> "保留"
+        saveMessage(MessageItem(UUID.randomUUID().toString(), session.sessionId, updated.botId,
+            MessageRole.TOOL, result))
+        observeActiveTaskRuns(updated.botId).first().find { it.runId == updated.runId }?.let {
+            upsertTaskRun(it.copy(state = if (expired) TaskRunState.FAILED else TaskRunState.COMPLETED,
+                progress = 1f, currentStep = result, updatedAt = System.currentTimeMillis()))
         }
-        val body = if (decision == ApprovalDecision.DENIED) {
-            "**HITL判断: 拒否** — `${updated.toolName}`（${updated.commandSummary}）の実行を安全にキャンセルしました。"
-        } else {
-            "**HITL判断: $label** — `${updated.toolName}`（${updated.commandSummary}）をサンドボックス内で安全に実行完了しました。"
-        }
-        saveMessage(
-            MessageItem(
-                id = "msg-${UUID.randomUUID().toString().take(8)}",
-                sessionId = session.sessionId,
-                botId = updated.botId,
-                role = MessageRole.ASSISTANT,
-                contentMarkdown = body
-            )
-        )
-        updateBotStatus(
-            botId = updated.botId,
-            status = if (decision == ApprovalDecision.DENIED) BotStatus.IDLE else BotStatus.DONE,
-            lastSummary = "HITL $label: ${updated.commandSummary}"
-        )
-        if (decision != ApprovalDecision.DENIED) {
-            repoScope.launch {
-                delay(800)
-                updateBotStatus(updated.botId, BotStatus.IDLE, null)
-            }
-        }
-        return updated
+        updateBotStatus(updated.botId, BotStatus.IDLE, result.take(100))
+        if (expired) null else updated
     }
 
     override fun observeTriggers(): Flow<List<AutomationTrigger>> =
-        dao.observeTriggers().map { list -> list.map { json.decodeFromString(it.payloadJson) } }
+        dao.observeTriggers().map { list -> list.filterNot { it.triggerId in demoTriggers }.map { json.decodeFromString(it.payloadJson) } }
 
     override fun observeExecutionLogs(): Flow<List<AutomationExecutionLog>> =
-        dao.observeTriggerLogs().map { list -> list.map { json.decodeFromString(it.payloadJson) } }
+        dao.observeTriggerLogs().map { list -> list.filterNot { it.triggerId in demoTriggers }.map { json.decodeFromString(it.payloadJson) } }
 
     override suspend fun upsertTrigger(trigger: AutomationTrigger) {
         dao.upsertTrigger(TriggerEntity(trigger.triggerId, trigger.botId, json.encodeToString(trigger)))
-        if (trigger.enabled) {
+        if (trigger.enabled && trigger.triggerType == TriggerType.CRON) {
             AutomationTriggerWorker.schedulePeriodicCheck(context, trigger.triggerId)
         } else {
             AutomationTriggerWorker.cancel(context, trigger.triggerId)
@@ -285,7 +238,7 @@ class YorozRepositoryImpl(
     }
 
     override fun observeSkills(): Flow<List<SkillManifest>> =
-        dao.observeSkills().map { list -> list.map { json.decodeFromString(it.payloadJson) } }
+        dao.observeSkills().map { list -> list.filterNot { row -> YorozSeedData.skills.any { it.skillId == row.skillId } }.map { json.decodeFromString(it.payloadJson) } }
 
     override suspend fun upsertSkill(skill: SkillManifest) {
         dao.upsertSkill(SkillEntity(skill.skillId, json.encodeToString(skill)))
@@ -307,7 +260,7 @@ class YorozRepositoryImpl(
 
     override fun observeMemories(botId: String?): Flow<List<MemoryEntry>> =
         (if (botId == null) dao.observeAllMemories() else dao.observeMemoriesForBot(botId))
-            .map { list -> list.map { json.decodeFromString(it.payloadJson) } }
+            .map { list -> list.filterNot { it.botId in demoBots }.map { json.decodeFromString(it.payloadJson) } }
 
     override suspend fun upsertMemory(entry: MemoryEntry) {
         dao.upsertMemory(MemoryEntity(entry.memoryId, entry.botId, json.encodeToString(entry), entry.updatedAt))
@@ -316,14 +269,14 @@ class YorozRepositoryImpl(
     override suspend fun deleteMemory(memoryId: String) = dao.deleteMemory(memoryId)
 
     override fun observeHarnesses(): Flow<List<HarnessAdapterConfig>> =
-        dao.observeHarnesses().map { list -> list.map { json.decodeFromString(it.payloadJson) } }
+        dao.observeHarnesses().map { list -> list.filterNot { it.botId in demoBots }.map { json.decodeFromString(it.payloadJson) } }
 
     override suspend fun upsertHarness(config: HarnessAdapterConfig) {
         dao.upsertHarness(HarnessEntity(config.adapterId, config.botId, json.encodeToString(config)))
     }
 
     override fun observeCustomProviders(): Flow<List<CustomApiProvider>> =
-        dao.observeCustomProviders().map { list -> list.map { json.decodeFromString(it.payloadJson) } }
+        dao.observeCustomProviders().map { list -> list.filterNot { it.providerId in setOf("prov-gemini", "prov-openai", "prov-anthropic", "prov-ollama") }.map { json.decodeFromString(it.payloadJson) } }
 
     override suspend fun upsertCustomProvider(provider: CustomApiProvider, rawSecret: String?) {
         val ref = provider.encryptedCredentialRef.ifBlank { "secret_${provider.providerId}" }
@@ -347,7 +300,7 @@ class YorozRepositoryImpl(
     }
 
     override fun observeGateways(): Flow<List<GatewayEndpoint>> =
-        dao.observeGateways().map { list -> list.map { json.decodeFromString(it.payloadJson) } }
+        dao.observeGateways().map { list -> list.filterNot { it.endpointId in setOf("gw-home-cf", "gw-vps-ts") }.map { json.decodeFromString(it.payloadJson) } }
 
     override suspend fun upsertGateway(endpoint: GatewayEndpoint, authToken: String?) {
         if (!authToken.isNullOrBlank()) {
@@ -379,84 +332,47 @@ class YorozRepositoryImpl(
     }
 
     override suspend fun sendPrompt(
-        botId: String,
-        sessionId: String,
-        prompt: String,
-        webSearchEnabled: Boolean,
-        attachmentNames: List<String>
+        botId: String, sessionId: String, prompt: String,
+        webSearchEnabled: Boolean, attachmentNames: List<String>
     ) {
         val bot = getBot(botId) ?: return
-        val userMsg = MessageItem(
-            id = "msg-${UUID.randomUUID().toString().take(8)}",
-            sessionId = sessionId,
-            botId = botId,
-            role = MessageRole.USER,
-            contentMarkdown = prompt
-        )
-        saveMessage(userMsg)
-        val provider = observeCustomProviders().first().firstOrNull { it.providerId == bot.modelConfig.providerId }
-        agentEngine.executePrompt(
-            bot = bot,
-            sessionId = sessionId,
-            prompt = prompt,
-            webSearchEnabled = webSearchEnabled,
-            provider = provider,
-            attachmentNames = attachmentNames
-        )
+        if (ensureDefaultSession(botId).sessionId != sessionId) return
+        val run = runCatching { agentEngine.reserve(bot, sessionId, prompt.take(60)) }.getOrElse {
+            saveMessage(MessageItem(UUID.randomUUID().toString(), sessionId, botId, MessageRole.SYSTEM,
+                "送信できませんでした。実行中のタスクが終了してから再送してください。"))
+            return
+        }
+        repoScope.launch { agentEngine.execute(bot, run, prompt, false) }
     }
 
     override suspend fun spawnParallelSubAgent(
-        botId: String,
-        sessionId: String,
-        taskTitle: String,
-        instructions: String
-    ): Result<AgentTaskRun> {
-        val bot = getBot(botId) ?: return Result.failure(IllegalArgumentException("ボットが見つかりません"))
-        val activeRuns = observeActiveTaskRuns(botId).first()
-            .filter { it.state == TaskRunState.RUNNING || it.state == TaskRunState.QUEUED }
-        val usedSlots = activeRuns.map { it.workerSlot }.toSet()
-        val freeSlot = (1..3).firstOrNull { it !in usedSlots }
-            ?: return Result.failure(IllegalStateException("並列サブエージェントは最大3スロットまで稼働可能です"))
-        val run = agentEngine.runParallelSubAgent(
-            bot = bot,
-            sessionId = sessionId,
-            workerSlot = freeSlot,
-            taskTitle = taskTitle,
-            instructions = instructions
-        )
-        return Result.success(run)
+        botId: String, sessionId: String, taskTitle: String, instructions: String
+    ): Result<AgentTaskRun> = runCatching {
+        val bot = getBot(botId) ?: error("ボットが見つかりません")
+        check(ensureDefaultSession(botId).sessionId == sessionId)
+        val run = agentEngine.reserve(bot, sessionId, taskTitle)
+        repoScope.launch { agentEngine.execute(bot, run, instructions, true) }
+        run
     }
 
     override suspend fun triggerManualAutomation(triggerId: String) {
-        val trigger = dao.getTrigger(triggerId)?.let {
-            json.decodeFromString<AutomationTrigger>(it.payloadJson)
-        } ?: return
-        val session = ensureDefaultSession(trigger.botId)
+        val trigger = observeTriggers().first().find { it.triggerId == triggerId } ?: return
+        val bot = getBot(trigger.botId) ?: return
+        val session = ensureDefaultSession(bot.id)
         val now = System.currentTimeMillis()
-        val updatedTrigger = trigger.copy(
-            lastRunStatus = TriggerRunStatus.SUCCESS,
-            lastRunAt = now,
-            linkedSessionId = session.sessionId
-        )
-        dao.upsertTrigger(TriggerEntity(updatedTrigger.triggerId, updatedTrigger.botId, json.encodeToString(updatedTrigger)))
-        appendExecutionLog(
-            AutomationExecutionLog(
-                logId = "log-${UUID.randomUUID().toString().take(8)}",
-                triggerId = trigger.triggerId,
-                triggerName = trigger.name,
-                botId = trigger.botId,
-                status = TriggerRunStatus.SUCCESS,
-                summary = "トリガーを実行し、結果をチャットへ送信しました",
-                resourceEstimate = trigger.estimatedCostLabel,
-                linkedSessionId = session.sessionId,
-                executedAt = now
-            )
-        )
-        sendPrompt(
-            botId = trigger.botId,
-            sessionId = session.sessionId,
-            prompt = "[自動トリガー: ${trigger.name}] ${trigger.promptTemplate}",
-            webSearchEnabled = true
-        )
+        val state = runCatching {
+            val run = agentEngine.reserve(bot, session.sessionId, trigger.name)
+            agentEngine.execute(bot, run, trigger.promptTemplate, false)
+        }.getOrDefault(TaskRunState.FAILED)
+        val (status, summary) = when (state) {
+            TaskRunState.COMPLETED -> TriggerRunStatus.SUCCESS to "チャットに結果を保存しました"
+            TaskRunState.WAITING_APPROVAL -> TriggerRunStatus.PAUSED_WAITING_APPROVAL to "承認待ち"
+            else -> TriggerRunStatus.FAILED to "実行できませんでした"
+        }
+        val latest = observeTriggers().first().find { it.triggerId == triggerId } ?: return
+        val updated = latest.copy(lastRunStatus = status, lastRunAt = now, linkedSessionId = session.sessionId)
+        dao.upsertTrigger(TriggerEntity(triggerId, bot.id, json.encodeToString(updated)))
+        appendExecutionLog(AutomationExecutionLog(UUID.randomUUID().toString(), triggerId, trigger.name,
+            bot.id, status, summary, "使用量未取得", session.sessionId, now))
     }
 }

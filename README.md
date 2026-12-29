@@ -1,45 +1,42 @@
-# Yoroz — 自律型AIエージェント Android アプリ（Material 3 Expressive 準拠）
+# Yoroz
 
-スマートフォンから自律型AIエージェントを安全かつ直感的に指揮するための Android ネイティブアプリケーションです。  
-**Self-Hosted Gateway（OpenClaw型）** と **Managed Cloud Sandbox（NuboBot型）** のハイブリッド実行モデルを統合し、Jetpack Compose 1.13 + Compose Material 3 1.5.0（Expressive 安定版）+ Navigation 3 で構築しています。
+Android 13 以降で使えるボット別のチャットとタスク管理アプリです。新規インストール時は空のワークスペースから始まります。従来のサンプルボットはデータを消さずに非表示にしています。
 
-## 主な機能
+## スマホだけで使う
 
-- **Bot Hub（ホーム / ボット一覧）**
-  - ボット別の稼働ステータス（待機中 / 実行中 / 承認待ち / 完了）、実行モード（Gateway / Cloud Sandbox）、モデル・ハーネス表示
-  - `FloatingActionButtonMenu` による「新規ボット作成」「クイックタスク指示」「スキル追加」
-  - 端末幅に応じた適応ナビゲーション（スマホ：`ShortNavigationBar`、タブレット・大画面：`WideNavigationRail` + 2ペイン並列表示）
-- **Agent Chat & Live Workspace（専用チャット＆リアルタイム実行）**
-  - 実行コンソール（Sandbox Terminal / Tool Trace）のワンタップ展開
-  - 最大3並列のバックグラウンドサブエージェント稼働カード（`LinearWavyProgressIndicator`）
-  - Markdown・コードブロック・展開式ツール実行トレース・成果物（HTML / Markdown 等）のインラインプレビュー＆共有
-  - `HorizontalFloatingToolbar`（モデル切替・Web検索ON/OFF・並列ワーカー起動・HITL承認）＋一体型入力バー
-- **HITL Approval Sheet（高リスク操作 承認ボトムシート）**
-  - `MotionScheme.standard()` 適用、差分プレビュー、リスクバッジ（LOW / MEDIUM / HIGH）
-  - `SplitButtonLayout` による「1回のみ許可」「セッション中許可」「拒否」選択
-  - HIGH リスク操作時の `BiometricPrompt` 生体認証ガード
-- **Automation & Triggers（自律実行・スケジュール管理）**
-  - Material 3 `TimePicker` / `TimeInput` と Expressive `FilterChip` による Cron・Gmail・Web監視・Webhook トリガー作成
-  - WorkManager 連携およびチャットセッション直結の実行履歴
-- **Skills, Tools & Memory（拡張・記憶管理）**
-  - スキル・MCP サーバーの ON/OFF、権限スコープ表示、`sandboxOnly` 隔離制御、署名検証表示
-  - ワンタップ **セキュリティ監査（Doctor / Audit）** と一括ハードニング機能
-  - ボット別長期メモリ（`MEMORY.md`）および日次ログの全文検索・作成・編集・削除
-- **Settings & Gateway Console（接続・モデル・テーマ設定）**
-  - Self-Hosted Gateway（Cloudflare Tunnel / Tailscale / mTLS）登録・ヘルスチェック
-  - 外部エージェントハーネス（Google Antigravity / OpenAI Codex / Claude Code / 組み込み）設定
-  - カスタムAPIプロバイダ（OpenAI互換 / Anthropic互換 / Gemini互換）登録・Android Keystore 暗号化保管・接続テスト
-  - Dynamic Color / ブランドシード `#20266E` / ダークテーマ / 視覚負荷軽減（Reduced Motion）
-- **Yoroz Pup マスコットアニメーション**
-  - `Yoroz-idle.svg` / `Yoroz-thinking.svg` / `Yoroz-done.svg` / `Yoroz-Pup-Icon.svg` / `Yoroz-Pup.svg` を Jetpack Compose Canvas & Adaptive Icon として完全実装（Reduced Motion 対応）
+1. 「設定」→「モデルと API」→「API追加」でプロトコル、HTTPS の Base URL、モデル ID、必要なキーを登録します。OpenAI Chat Completions / Responses、Anthropic Messages、Gemini generateContent に対応します。OpenAI 互換 URL には通常末尾の /v1 まで含めます。
+2. 「接続テスト」は短い入力を送信します。プロバイダーによっては料金がかかります。
+3. 「ボット」→「ボットを作成」でモデル、役割、プロンプトを選び、「API 直接接続」で開始します。クリップからテキストを挿入できます。音声入力には端末の音声認識アプリが必要です。
 
-## 技術スタック
+直接接続ではアプリがモデルへ問い合わせます。シェル操作は行いません。直近最大16件の発言とボットの長期メモ（最大12件、計8,000文字）は選択中の接続先に送られます。モデルを切り替えた場合も同様です。日次メモは送信しません。キーは Android Keystore で保護し、Room の会話・メモはアプリ専用領域に保存します。SQLCipher は未導入です。
 
-- **Android**: API 33+（compileSdk / targetSdk 36、Edge-to-Edge・Predictive Back 対応）
-- **UI**: Jetpack Compose 1.13（BOM `2026.12.00`）+ Compose Material 3 `1.5.0` Stable + Navigation 3 `1.2.2`
-- **アーキテクチャ**: Clean Architecture + MVI（単一 `StateFlow<YorozUiState>` + `SharedFlow<YorozUiEvent>`）
-- **永続化・セキュリティ**: Room `2.8.5`、Jetpack DataStore `1.3.0`、Android Keystore（AES-256-GCM / StrongBox 優先）、`allowBackup="false"`、`BiometricPrompt`
-- **通信・非同期**: Ktor Client `3.6.3`（OkHttp + WebSockets + ContentNegotiation）、WorkManager `2.12.0`
+## 自分の Gateway を使う
+
+Python 3.10 以上と OpenAI Chat Completions 互換のストリーム対応モデルを用意します。例では同じ PC の Ollama を使います。モデル名はインストール済みのものに変更してください。
+
+```bash
+export YOROZ_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
+export MODEL_BASE=http://127.0.0.1:11434/v1
+export MODELS=qwen3:8b
+# 上流で認証が必要な場合は環境変数 MODEL_KEY も設定
+python3 gateway/server.py
+```
+
+127.0.0.1 のポート 8787 を所有者専用の HTTPS トンネル経由で接続します。アプリの「設定」→「Gateway」に HTTPS URL と YOROZ_TOKEN を登録し、ヘルス確認を実行します。トークンを他人と共有しないでください。モデル設定にはサーバーで許可したモデル ID を指定します。Gateway 利用時はモデル設定の URL とキーを転送しません。登録時のモデル接続テストは直接接続用です。
+
+ボット作成時に Gateway と BUILTIN を選択します。「スキル」で Markdown 保存を有効にし、チャットに「/save 今週の計画を表にして」と入力すると、ファイルの保存前に内容を確認できます。承認の有効期限は5分です。端末認証後に許可すると、起動ディレクトリの exports 以下に新規保存します。サーバー再起動で保留中の承認は失効します。
+
+### 通信仕様と制限
+
+- GET /health、POST /v1/runs、POST /v1/approvals は Bearer 認証が必要です。runs は単一行の JSON を SSE で返し、delta / trace / artifact / approval に対応します。終端は [DONE] または approval です。
+- 同時実行は通常の会話を含めアプリ全体で3件までです。並列依頼は親の会話履歴を引き継ぎません。アプリのプロセス終了後は継続しません。
+- 定期実行は WorkManager が毎日・平日・月曜の指定時刻以降に確認します。通信状態や省電力設定で遅れます。手動実行も当日の実行に数えます。
+- 同梱の Gateway は単一所有者用の開発版です。クラウド隔離環境、外部 CLI、Web 検索は提供せず、非対応の要求に HTTP 422 を返します。Gmail 等のイベント起動、MCP、FCM、署名付きカタログ、PDF・ZIP のバイナリ転送は未実装です。
+
+```bash
+python3 -B -m unittest discover -s gateway
+./gradlew :app:testDebugUnitTest :app:assembleDebug
+```
 
 ## ビルド・APK出力・リリース
 

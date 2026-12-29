@@ -98,6 +98,9 @@ fun YorozAppShell(
     initialOpenApproval: Boolean = false
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    LaunchedEffect(uiState.bots.isEmpty()) {
+        if (uiState.activeSessionId == null) uiState.selectedBotId?.let(viewModel::selectBot)
+    }
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
     val backStack = rememberNavBackStack(YorozDestination.BotHub)
@@ -129,7 +132,7 @@ fun YorozAppShell(
     val latestApprovalId = uiState.activeApproval?.approvalId
     var lastNotifiedApprovalId by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(latestApprovalId) {
-        if (latestApprovalId != null && latestApprovalId != lastNotifiedApprovalId && lastNotifiedApprovalId != null) {
+        if (latestApprovalId != null && latestApprovalId != lastNotifiedApprovalId) {
             showApprovalSheet = true
         }
         if (latestApprovalId != null) {
@@ -217,10 +220,11 @@ fun YorozAppShell(
                                                 onSelectBot = { botId -> viewModel.selectBot(botId) },
                                                 onOpenApproval = { showApprovalSheet = true },
                                                 onNavigateToSkills = { navigateTopLevel(YorozDestination.SkillsMemory) },
+                                                onSettings = { navigateTopLevel(YorozDestination.Settings) },
                                                 onCreateBot = viewModel::createBot,
                                                 onQuickTask = { botId, prompt ->
                                                     viewModel.selectBot(botId)
-                                                    viewModel.sendPrompt(prompt)
+                                                    viewModel.sendToBot(botId, prompt)
                                                 },
                                                 modifier = Modifier.width(380.dp).fillMaxHeight()
                                             )
@@ -243,10 +247,11 @@ fun YorozAppShell(
                                             onSelectBot = { botId -> viewModel.openBotChat(botId) },
                                             onOpenApproval = { showApprovalSheet = true },
                                             onNavigateToSkills = { navigateTopLevel(YorozDestination.SkillsMemory) },
+                                                onSettings = { navigateTopLevel(YorozDestination.Settings) },
                                             onCreateBot = viewModel::createBot,
                                             onQuickTask = { botId, prompt ->
                                                 viewModel.openBotChat(botId)
-                                                viewModel.sendPrompt(prompt)
+                                                viewModel.sendToBot(botId, prompt)
                                             }
                                         )
                                     }

@@ -107,23 +107,97 @@ fun SettingsConsoleScreen(
             item(key = "settings_header") {
                 Column {
                     Text(
-                        text = "設定＆Gatewayコンソール",
+                        text = "設定",
                         style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold)
                     )
                     Text(
-                        text = "Gateway接続・外部ハーネス・カスタムAPI・外観テーマ",
+                        text = "接続先と外観を管理",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
 
+            // 3. Custom API Providers & Keystore Vault (Section 4.3B)
+            item(key = "provider_section") {
+                SectionHeader(
+                    icon = Icons.Outlined.Api,
+                    title = "モデルと API",
+                    actionLabel = "API追加",
+                    onAction = { showAddProviderDialog = true }
+                )
+            }
+
+            items(uiState.customProviders, key = { it.providerId }) { provider ->
+                val keyStored = provider.encryptedCredentialRef.isNotBlank() && hasStoredSecret(provider.encryptedCredentialRef)
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(provider.displayName, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = if (keyStored || provider.authMode == AuthMode.NONE) Icons.Outlined.CheckCircle else Icons.Outlined.Key,
+                                    contentDescription = null,
+                                    tint = if (keyStored || provider.authMode == AuthMode.NONE) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = when {
+                                        provider.authMode == AuthMode.NONE -> "認証なし"
+                                        keyStored -> "Keystore保護済"
+                                        else -> "キー未設定"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
+                        }
+                        Text(
+                            text = "${provider.protocol.name} • ${provider.modelId} • ${provider.baseUrl}",
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "テストで短い入力を送信します",
+                                modifier = Modifier.weight(1f),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            FilledTonalButton(
+                                enabled = !uiState.isTestingConnection,
+                                onClick = { onTestProvider(provider) },
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                            ) {
+                                Text("接続テスト", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 4. Appearance & Accessibility Settings (Material 3 Expressive + Reduced Motion)
             // 1. Self-Hosted Gateway Section
             item(key = "gw_section") {
                 SectionHeader(
                     icon = Icons.Outlined.Dns,
-                    title = "Self-Hosted Gateway（OpenClaw型）",
-                    actionLabel = "QR / 追加",
+                    title = "Gateway",
+                    actionLabel = "追加",
                     onAction = { showAddGatewayDialog = true }
                 )
             }
@@ -182,13 +256,13 @@ fun SettingsConsoleScreen(
             item(key = "harness_section") {
                 SectionHeader(
                     icon = Icons.Outlined.Terminal,
-                    title = "外部エージェントハーネス連携",
+                    title = "実行ランタイム",
                     actionLabel = null,
                     onAction = null
                 )
             }
 
-            items(uiState.harnesses, key = { it.adapterId }) { harness ->
+            items(uiState.harnesses.filter { h -> uiState.bots.any { it.id == h.botId && it.gatewayEndpointId != null } }, key = { it.adapterId }) { harness ->
                 val botName = uiState.bots.firstOrNull { it.id == harness.botId }?.name ?: harness.botId
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -234,83 +308,10 @@ fun SettingsConsoleScreen(
                 }
             }
 
-            // 3. Custom API Providers & Keystore Vault (Section 4.3B)
-            item(key = "provider_section") {
-                SectionHeader(
-                    icon = Icons.Outlined.Api,
-                    title = "LLM Router / カスタムAPI（BYOK）",
-                    actionLabel = "API追加",
-                    onAction = { showAddProviderDialog = true }
-                )
-            }
-
-            items(uiState.customProviders, key = { it.providerId }) { provider ->
-                val keyStored = provider.encryptedCredentialRef.isNotBlank() && hasStoredSecret(provider.encryptedCredentialRef)
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    shape = RoundedCornerShape(18.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(provider.displayName, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = if (keyStored || provider.authMode == AuthMode.NONE) Icons.Outlined.CheckCircle else Icons.Outlined.Key,
-                                    contentDescription = null,
-                                    tint = if (keyStored || provider.authMode == AuthMode.NONE) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    text = when {
-                                        provider.authMode == AuthMode.NONE -> "認証なし(Local)"
-                                        keyStored -> "Keystore保護済"
-                                        else -> "デモモード"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall
-                                )
-                            }
-                        }
-                        Text(
-                            text = "${provider.protocol.name} • ${provider.modelId} • ${provider.baseUrl}",
-                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Tools: ${if (provider.supportsTools) "ON" else "OFF"} • Context: ${provider.maxContextTokens / 1000}k",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            FilledTonalButton(
-                                enabled = !uiState.isTestingConnection,
-                                onClick = { onTestProvider(provider) },
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
-                            ) {
-                                Text("接続テスト", style = MaterialTheme.typography.labelSmall)
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 4. Appearance & Accessibility Settings (Material 3 Expressive + Reduced Motion)
             item(key = "appearance_section") {
                 SectionHeader(
                     icon = Icons.Outlined.Palette,
-                    title = "外観・モーション・セキュリティ設定",
+                    title = "外観とセキュリティ",
                     actionLabel = null,
                     onAction = null
                 )
@@ -327,8 +328,8 @@ fun SettingsConsoleScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         SettingsSwitchRow(
-                            title = "Dynamic Color（Android 12+壁紙連動）",
-                            subtitle = "OFF時はブランドシード #20266E トーナルパレットを適用",
+                            title = "壁紙の色を使う",
+                            subtitle = "オフにすると Yoroz のネイビーが基調になります",
                             checked = uiState.settings.useDynamicColor,
                             onCheckedChange = onSetDynamicColor
                         )
@@ -357,7 +358,7 @@ fun SettingsConsoleScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text("視覚負荷軽減（Reduced Motion）", style = MaterialTheme.typography.titleSmall)
                                 Text(
-                                    text = "MotionScheme.standard() へ切替え、Yoroz Pupアニメーションを静止表示にします",
+                                    text = "マスコットの動きを止め、画面の動きを抑えます",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -387,16 +388,16 @@ fun SettingsConsoleScreen(
                             )
                             Spacer(Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("高リスクHITL承認に生体認証を必須化", style = MaterialTheme.typography.titleSmall)
+                                Text("高リスク操作は端末認証が必須", style = MaterialTheme.typography.titleSmall)
                                 Text(
-                                    text = "ファイル削除・外部送信前に BiometricPrompt を起動します",
+                                    text = "生体認証または画面ロックで本人確認を行います",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                             Switch(
-                                checked = uiState.settings.requireBiometricForHighRisk,
-                                onCheckedChange = onSetBiometricRequired
+                                checked = true, enabled = false,
+                                onCheckedChange = null
                             )
                         }
                     }
@@ -440,7 +441,7 @@ private fun SectionHeader(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
             Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(8.dp))
             Text(title, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
@@ -485,7 +486,7 @@ private fun AddGatewayDialog(
     onSave: (String, String, GatewayTransport, String, String) -> Unit
 ) {
     var displayName by remember { mutableStateOf("自宅Gateway Node") }
-    var baseUrl by remember { mutableStateOf("https://my-gateway.trycloudflare.com") }
+    var baseUrl by remember { mutableStateOf("") }
     var transport by remember { mutableStateOf(GatewayTransport.CLOUDFLARE_TUNNEL) }
     var owner by remember { mutableStateOf("owner@yoroz.local") }
     var token by remember { mutableStateOf("") }
@@ -494,9 +495,9 @@ private fun AddGatewayDialog(
         onDismissRequest = onDismiss,
         title = {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.QrCode2, contentDescription = null)
+                Icon(Icons.Outlined.Dns, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
-                Text("Gateway登録・QRペアリング")
+                Text("Gateway を登録")
             }
         },
         text = {
@@ -514,7 +515,7 @@ private fun AddGatewayDialog(
                 OutlinedTextField(
                     value = baseUrl,
                     onValueChange = { baseUrl = it },
-                    label = { Text("HTTPS / WSS Base URL") },
+                    label = { Text("HTTPS Base URL") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -546,7 +547,7 @@ private fun AddGatewayDialog(
         },
         confirmButton = {
             Button(
-                enabled = baseUrl.isNotBlank(),
+                enabled = baseUrl.startsWith("https://") && token.isNotBlank(),
                 onClick = { onSave(displayName, baseUrl, transport, owner, token) }
             ) {
                 Text("登録")
@@ -564,11 +565,11 @@ private fun AddCustomProviderDialog(
     onDismiss: () -> Unit,
     onSave: (String, ApiProtocol, String, String, String, Boolean, String) -> Unit
 ) {
-    var displayName by remember { mutableStateOf("OpenRouter / Custom API") }
+    var displayName by remember { mutableStateOf("OpenAI") }
     var protocol by remember { mutableStateOf(ApiProtocol.OPENAI_COMPAT) }
-    var baseUrl by remember { mutableStateOf("https://openrouter.ai/api/v1") }
+    var baseUrl by remember { mutableStateOf("https://api.openai.com/v1") }
     var authHeader by remember { mutableStateOf("Authorization") }
-    var modelId by remember { mutableStateOf("google/gemini-2.5-pro") }
+    var modelId by remember { mutableStateOf("") }
     var supportsTools by remember { mutableStateOf(true) }
     var apiKey by remember { mutableStateOf("") }
 
@@ -593,9 +594,19 @@ private fun AddCustomProviderDialog(
                         FilterChip(
                             selected = protocol == p,
                             onClick = {
+                                if (protocol != p) {
+                                    apiKey = ""
+                                    modelId = ""
+                                    displayName = p.name.removeSuffix("_COMPAT")
+                                    baseUrl = when (p) {
+                                        ApiProtocol.OPENAI_COMPAT, ApiProtocol.RESPONSES -> "https://api.openai.com/v1"
+                                        ApiProtocol.ANTHROPIC_COMPAT -> "https://api.anthropic.com/v1"
+                                        ApiProtocol.GEMINI_COMPAT -> "https://generativelanguage.googleapis.com/v1beta"
+                                    }
+                                }
                                 protocol = p
                                 authHeader = when (p) {
-                                    ApiProtocol.OPENAI_COMPAT -> "Authorization"
+                                    ApiProtocol.OPENAI_COMPAT, ApiProtocol.RESPONSES -> "Authorization"
                                     ApiProtocol.ANTHROPIC_COMPAT -> "x-api-key"
                                     ApiProtocol.GEMINI_COMPAT -> "x-goog-api-key"
                                 }
@@ -606,8 +617,8 @@ private fun AddCustomProviderDialog(
                 }
                 OutlinedTextField(
                     value = baseUrl,
-                    onValueChange = { baseUrl = it },
-                    label = { Text("Base URL") },
+                    onValueChange = { baseUrl = it; apiKey = "" },
+                    label = { Text("Base URL（HTTPS）") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -646,7 +657,7 @@ private fun AddCustomProviderDialog(
         },
         confirmButton = {
             Button(
-                enabled = baseUrl.isNotBlank() && modelId.isNotBlank(),
+                enabled = baseUrl.startsWith("https://") && modelId.isNotBlank(),
                 onClick = { onSave(displayName, protocol, baseUrl, authHeader, modelId, supportsTools, apiKey) }
             ) {
                 Text("暗号化保存")

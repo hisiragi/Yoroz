@@ -82,6 +82,7 @@ data class HarnessAdapterConfig(
 @Serializable
 enum class ApiProtocol {
     OPENAI_COMPAT,
+    RESPONSES,
     ANTHROPIC_COMPAT,
     GEMINI_COMPAT
 }

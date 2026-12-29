@@ -51,6 +51,16 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import android.speech.RecognizerIntent
+import android.content.Intent
+import android.widget.Toast
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -111,18 +121,49 @@ fun AgentChatScreen(
     }
 
     val reducedMotion = LocalReducedMotion.current
-    var inputText by remember { mutableStateOf("") }
-    var attachedFiles by remember { mutableStateOf(emptyList<String>()) }
-    var parallelCardExpanded by remember { mutableStateOf(true) }
+    var inputText by remember(bot.id) { mutableStateOf("") }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var target by remember { mutableStateOf("") }
+    val document = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null && target == bot.id) scope.launch {
+            val text = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openInputStream(uri)!!.bufferedReader().use { reader ->
+                        val chars = CharArray(32769)
+                        var n = 0
+                        while (n < chars.size) {
+                            val count = reader.read(chars, n, chars.size - n)
+                            if (count <= 0) break
+                            n += count
+                        }
+                        require(n in 1..32768)
+                        String(chars, 0, n)
+                    }
+                }.getOrNull()
+            }
+            if (text == null) Toast.makeText(context, "32,768文字以内のテキストを選択してください", Toast.LENGTH_LONG).show()
+            else inputText += """
+
+<document>
+$text
+</document>"""
+        }
+    }
+    val speech = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (target == bot.id) result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+            ?.firstOrNull()?.let { inputText += it }
+    }
+    var parallelCardExpanded by remember(bot.id) { mutableStateOf(false) }
     var showConsoleSheet by remember { mutableStateOf(false) }
     var showModelMenu by remember { mutableStateOf(false) }
-    var showSpawnDialog by remember { mutableStateOf(false) }
-    var previewArtifact by remember { mutableStateOf<ArtifactAttachment?>(null) }
+    var showSpawnDialog by remember(bot.id) { mutableStateOf(false) }
+    var previewArtifact by remember(bot.id) { mutableStateOf<ArtifactAttachment?>(null) }
 
     val listState = rememberLazyListState()
-    LaunchedEffect(uiState.messages.size) {
+    LaunchedEffect(bot.id, uiState.messages.size) {
         if (uiState.messages.isNotEmpty()) {
-            listState.animateScrollToItem(uiState.messages.lastIndex)
+            if (reducedMotion) listState.scrollToItem(uiState.messages.lastIndex) else listState.animateScrollToItem(uiState.messages.lastIndex)
         }
     }
 
@@ -165,6 +206,7 @@ fun AgentChatScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             text = bot.name,
+                            modifier = Modifier.weight(1f, fill = false),
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -172,9 +214,9 @@ fun AgentChatScreen(
                         Spacer(Modifier.width(8.dp))
                         BotStatusPill(status = bot.status)
                     }
-                    val envLabel = if (bot.executionMode == ExecutionMode.GATEWAY) "Gateway接続" else "Cloud Sandbox稼働"
+                    val envLabel = bot.executionMode.label()
                     Text(
-                        text = "${bot.modelConfig.modelId} • $envLabel（タップでコンソール）",
+                        text = "${bot.modelConfig.modelId} • $envLabel",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -206,6 +248,13 @@ fun AgentChatScreen(
             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            if (uiState.messages.isEmpty()) item {
+                Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(bot.roleSubtitle, style = MaterialTheme.typography.titleLarge)
+                    Text("依頼を入力するか、テキストファイルを読み込んでください。送信前に内容を編集できます。",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
             items(uiState.messages, key = { it.id }) { msg ->
                 ChatMessageBubble(
                     message = msg,
@@ -229,7 +278,7 @@ fun AgentChatScreen(
                         Icon(Icons.Outlined.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text(
-                            text = bot.modelConfig.modelId.take(14),
+                            text = bot.modelConfig.modelId.take(16),
                             style = MaterialTheme.typography.labelMedium,
                             maxLines = 1
                         )
@@ -238,6 +287,9 @@ fun AgentChatScreen(
                         expanded = showModelMenu,
                         onDismissRequest = { showModelMenu = false }
                     ) {
+                        DropdownMenuItem(enabled = false, text = {
+                            Text("切替先にも会話と長期メモを送信します", style = MaterialTheme.typography.labelSmall)
+                        }, onClick = {})
                         uiState.customProviders.forEach { provider ->
                             DropdownMenuItem(
                                 text = {
@@ -259,7 +311,7 @@ fun AgentChatScreen(
                     }
                 }
 
-                FilledTonalIconToggleButton(
+                if (bot.executionMode != ExecutionMode.DIRECT) FilledTonalIconToggleButton(
                     checked = bot.modelConfig.webSearchEnabled,
                     onCheckedChange = { onToggleWebSearch(bot.id) }
                 ) {
@@ -294,44 +346,17 @@ fun AgentChatScreen(
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-                if (attachedFiles.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        attachedFiles.forEach { fileName ->
-                            Surface(
-                                color = MaterialTheme.colorScheme.secondaryContainer,
-                                shape = RoundedCornerShape(10.dp)
-                            ) {
-                                Text(
-                                    text = "📎 $fileName",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    IconButton(
-                        onClick = {
-                            val nextIdx = attachedFiles.size + 1
-                            attachedFiles = attachedFiles + "spec-note-$nextIdx.md"
-                        }
-                    ) {
-                        Icon(Icons.Outlined.AttachFile, contentDescription = "ファイル添付")
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = {
+                        target = bot.id
+                        document.launch(arrayOf("text/*", "application/json"))
+                    }) {
+                        Icon(Icons.Outlined.AttachFile, contentDescription = "テキストを挿入")
                     }
                     OutlinedTextField(
                         value = inputText,
                         onValueChange = { inputText = it },
-                        placeholder = { Text("指示を入力（例: レポート作成 / キャッシュ削除）") },
+                        placeholder = { Text("メッセージ") },
                         maxLines = 4,
                         shape = RoundedCornerShape(22.dp),
                         colors = OutlinedTextFieldDefaults.colors(
@@ -343,21 +368,21 @@ fun AgentChatScreen(
                     )
                     IconButton(
                         onClick = {
-                            if (inputText.isBlank()) {
-                                inputText = "最新の進捗レポートをHTMLで生成してまとめて"
-                            }
+                            target = bot.id
+                            runCatching {
+                                speech.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM))
+                            }.onFailure { Toast.makeText(context, "音声認識を利用できません", Toast.LENGTH_SHORT).show() }
                         }
                     ) {
-                        Icon(Icons.Outlined.Mic, contentDescription = "音声テンプレート入力")
+                        Icon(Icons.Outlined.Mic, contentDescription = "音声入力")
                     }
                     FilledIconButton(
                         enabled = inputText.isNotBlank(),
                         onClick = {
                             val text = inputText.trim()
-                            val files = attachedFiles
                             inputText = ""
-                            attachedFiles = emptyList()
-                            onSendPrompt(text, files)
+                            onSendPrompt(text, emptyList())
                         }
                     ) {
                         Icon(Icons.AutoMirrored.Outlined.Send, contentDescription = "送信")
@@ -455,13 +480,12 @@ private fun ParallelSubAgentsCard(
                                     modifier = Modifier.weight(1f)
                                 )
                                 Text(
-                                    text = "${(run.progress * 100).toInt()}%",
+                                    text = if (run.state == TaskRunState.WAITING_APPROVAL) "承認待ち" else "実行中",
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                     color = MaterialTheme.colorScheme.primary
                                 )
                             }
-                            LinearWavyProgressIndicator(
-                                progress = { run.progress.coerceIn(0f, 1f) },
+                            if (run.state == TaskRunState.RUNNING) LinearWavyProgressIndicator(
                                 modifier = Modifier.fillMaxWidth()
                             )
                             Text(
@@ -492,7 +516,7 @@ private fun ChatMessageBubble(
             color = if (isUser) {
                 MaterialTheme.colorScheme.primaryContainer
             } else {
-                MaterialTheme.colorScheme.surfaceContainerLow
+                MaterialTheme.colorScheme.surface
             },
             shape = RoundedCornerShape(
                 topStart = 20.dp,
@@ -500,25 +524,27 @@ private fun ChatMessageBubble(
                 bottomStart = if (isUser) 20.dp else 6.dp,
                 bottomEnd = if (isUser) 6.dp else 20.dp
             ),
-            tonalElevation = if (isUser) 0.dp else 1.dp,
-            modifier = Modifier.fillMaxWidth(if (isUser) 0.86f else 0.96f)
+            tonalElevation = 0.dp,
+            modifier = if (isUser) Modifier.padding(start = 44.dp) else Modifier.fillMaxWidth()
         ) {
             Column(
-                modifier = Modifier.padding(14.dp),
+                modifier = Modifier.padding(if (isUser) 14.dp else 4.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 if (message.toolTrace.isNotEmpty()) {
                     ToolTraceTimelineCard(traces = message.toolTrace)
                 }
 
-                YorozMarkdownText(markdown = message.contentMarkdown)
+                androidx.compose.foundation.text.selection.SelectionContainer {
+                    YorozMarkdownText(markdown = message.contentMarkdown)
+                }
 
                 if (message.isStreaming) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         YorozLoadingIndicator(size = 22.dp)
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = "ストリーミング受信中...",
+                            text = "応答を待っています",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary
                         )
@@ -581,7 +607,7 @@ private fun SandboxConsoleSheet(
                 ) {
                     if (allTraces.isEmpty()) {
                         Text(
-                            text = "$ sandbox ready — waiting for tool execution...",
+                            text = "ツールの実行履歴はありません",
                             style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
                         )
                     } else {

@@ -5,7 +5,9 @@ import kotlinx.serialization.Serializable
 @Serializable
 enum class ExecutionMode {
     GATEWAY,
-    SANDBOX
+    SANDBOX,
+    DIRECT
+
 }
 
 @Serializable

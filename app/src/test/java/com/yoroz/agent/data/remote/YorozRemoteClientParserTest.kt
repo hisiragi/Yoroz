@@ -49,4 +49,14 @@ class YorozRemoteClientParserTest {
         """.trimIndent()
         assertEquals("Gemini互換レスポンスOK", client.parseGeminiResponse(raw))
     }
+
+    @Test fun responsesSkipsReasoning() {
+        val raw = """{"output":[{"type":"reasoning"},{"content":[{"type":"output_text","text":"回答"}]}]}"""
+        assertEquals("回答", client.parseResponses(raw))
+    }
+
+    @Test(expected = IllegalStateException::class)
+    fun rejectsUnknownResponse() {
+        client.parseOpenAiResponse("""{"error":"invalid model"}""")
+    }
 }

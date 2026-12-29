@@ -168,7 +168,7 @@ fun SkillsAndMemoryScreen(
                             shape = RoundedCornerShape(18.dp),
                             modifier = Modifier.weight(1f)
                         )
-                        FilledTonalButton(onClick = { showCreateMemoryDialog = true }) {
+                        FilledTonalButton(enabled = uiState.bots.isNotEmpty(), onClick = { showCreateMemoryDialog = true }) {
                             Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                             Text("追加")
                         }
@@ -292,7 +292,7 @@ private fun SkillManifestCard(
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
                     )
                     Text(
-                        text = "${skill.category} • v${skill.version} • ${if (skill.signatureVerified) "署名検証済" else "未署名注意"}",
+                        text = "${skill.category} • v${skill.version} • ${if (skill.skillId == "export-md") "組み込み" else if (skill.signatureVerified) "署名検証済" else "未署名注意"}",
                         style = MaterialTheme.typography.labelSmall,
                         color = if (skill.signatureVerified) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error
                     )
@@ -324,7 +324,7 @@ private fun SkillManifestCard(
                 }
             }
 
-            Row(
+            if (skill.skillId != "export-md") Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically

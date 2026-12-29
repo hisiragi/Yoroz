@@ -93,16 +93,16 @@ fun AutomationScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "自律トリガー＆スケジューラ",
+                        text = "自動化",
                         style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold)
                     )
                     Text(
-                        text = "Cron定期実行・Gmail・Web監視・Webhook",
+                        text = if (uiState.bots.isEmpty()) "先にボットを作成してください" else "端末の省電力設定により実行時刻が前後します",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                FilledTonalButton(onClick = { showCreateSheet = true }) {
+                FilledTonalButton(enabled = uiState.bots.isNotEmpty(), onClick = { showCreateSheet = true }) {
                     Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
                     Text("作成")
@@ -343,7 +343,7 @@ private fun CreateTriggerSheet(
     var selectedBotId by remember { mutableStateOf(bots.first().id) }
     var triggerType by remember { mutableStateOf(TriggerType.CRON) }
     var eventFilter by remember { mutableStateOf("毎日") }
-    var promptTemplate by remember { mutableStateOf("新着メールとGitHub通知を要約し、優先タスクTop3を報告してください。") }
+    var promptTemplate by remember { mutableStateOf("") }
     val timePickerState = rememberTimePickerState(initialHour = 8, initialMinute = 0, is24Hour = true)
     var useCompactTimeInput by remember { mutableStateOf(true) }
 
@@ -381,9 +381,9 @@ private fun CreateTriggerSheet(
                     )
                 }
             }
-            Text("起動条件（Expressive Chips）", style = MaterialTheme.typography.labelMedium)
+            Text("起動条件", style = MaterialTheme.typography.labelMedium)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TriggerType.entries.forEach { type ->
+                listOf(TriggerType.CRON).forEach { type ->
                     val label = when (type) {
                         TriggerType.CRON -> "Cron定期"
                         TriggerType.EMAIL -> "Gmail新着"
@@ -404,7 +404,7 @@ private fun CreateTriggerSheet(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("実行時刻（TimePicker）", style = MaterialTheme.typography.labelMedium)
+                    Text("実行時刻", style = MaterialTheme.typography.labelMedium)
                     FilterChip(
                         selected = !useCompactTimeInput,
                         onClick = { useCompactTimeInput = !useCompactTimeInput },
@@ -446,11 +446,12 @@ private fun CreateTriggerSheet(
             )
 
             Button(
+                enabled = promptTemplate.isNotBlank() && name.isNotBlank(),
                 onClick = {
                     val hh = timePickerState.hour.toString().padStart(2, '0')
                     val mm = timePickerState.minute.toString().padStart(2, '0')
                     val spec = if (triggerType == TriggerType.CRON) {
-                        "$eventFilter $hh:$mm (${timePickerState.minute} ${timePickerState.hour} * * *)"
+                        "$eventFilter $hh:$mm"
                     } else {
                         "${triggerType.name}: $eventFilter"
                     }
